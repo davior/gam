@@ -139,6 +139,17 @@ describe('AssetView', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens the asset in a new window from the header link', async () => {
+    vi.spyOn(assetsApi, 'get').mockResolvedValue(asset())
+
+    renderAt('/a/a1')
+
+    const link = await screen.findByRole('link', { name: 'Open in a new window' })
+    expect(link).toHaveAttribute('href', '/a/a1')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
+  })
+
   it('puts the asset in the library store, so the panel controls write somewhere', async () => {
     // `update`, `remove` and `setAssetTags` all map over `assets`. An asset missing
     // from that list gets working-looking controls whose every write lands nowhere.

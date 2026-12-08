@@ -4,7 +4,7 @@ import {
   FileText,
   Info,
   Layers,
-  Link2,
+  ExternalLink,
   Mic,
   Music,
   Pencil,
@@ -154,7 +154,6 @@ export default function AssetDetail({
   const [deletingClips, setDeletingClips] = useState(false)
   // Shared by the guard's two actions: whichever ran last says why it failed.
   const [guardError, setGuardError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
 
   const descriptionRef = useAutoGrow(description)
   const summaryRef = useAutoGrow(summary)
@@ -221,23 +220,6 @@ export default function AssetDetail({
   useEffect(() => {
     ensureTagsLoaded()
   }, [ensureTagsLoaded])
-
-  // The /a/{id} URL, which is what GN-4 says a Notes document should link to. Built from
-  // `window.location.origin` rather than a configured base: whichever host the user is
-  // looking at is the one their colleague can reach too.
-  const copyLink = useCallback(async () => {
-    const url = `${window.location.origin}/a/${asset.id}`
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Clipboard access needs a secure context and a user gesture, and is refused
-      // outright in some browsers. Prompting with the URL beats a button that silently
-      // does nothing.
-      window.prompt('Copy this link', url)
-    }
-  }, [asset.id])
 
   // What enrichment has cost on this asset. Re-read whenever the asset changes, which
   // includes after a job finishes — EnrichmentButton refreshes it, and that bumps
@@ -770,17 +752,19 @@ export default function AssetDetail({
           {asset.name}
         </h2>
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => void copyLink()}
+          {/* A link rather than a button: it opens this asset's own page (`/a/:id`, the
+              URL a Notes document links to) in a new window, built from the current
+              origin so it is whichever host the person is already looking at. */}
+          <a
+            href={`/a/${asset.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
             className="btn btn-ghost p-1.5"
-            aria-label="Copy link to this asset"
-            title={copied ? 'Link copied' : 'Copy link to this asset'}
+            aria-label="Open in a new window"
+            title="Open in a new window"
           >
-            <Link2
-              className={`h-4 w-4 ${copied ? 'text-green-600 dark:text-green-400' : ''}`}
-            />
-          </button>
+            <ExternalLink className="h-4 w-4" />
+          </a>
           <button
             type="button"
             onClick={onClose}
