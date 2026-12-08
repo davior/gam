@@ -143,6 +143,9 @@ export interface ListAssetsParams {
   published_before?: string
   /** True for "still missing a source" — how a backlog gets worked through. */
   unattributed?: boolean
+  /** Clips are left out of the library list unless asked for, or unless `source` names
+   *  them: they are windows onto other assets and would double every long recording. */
+  include_clips?: boolean
   limit?: number
   offset?: number
 }

@@ -178,15 +178,22 @@ def test_clips_missing_follows_the_parent(library, session, media_dir):
     assert fetched["missing"] is True
 
 
-def test_clip_appears_in_the_library_listing(library):
+def test_clips_are_left_out_of_the_listing_unless_asked_for(library):
     parent = _upload_video(library)
     clip = library.post(
         f"/api/assets/{parent['id']}/clips", json={"in_point": 0.0, "out_point": 0.5}
     ).json()["data"]
 
-    body = library.get("/api/assets").json()
-    ids = {a["id"] for a in body["data"]}
-    assert clip["id"] in ids
+    def ids(**params):
+        body = library.get("/api/assets", params=params).json()
+        return {a["id"] for a in body["data"]}, body["total"]
+
+    hidden, total = ids()
+    assert parent["id"] in hidden and clip["id"] not in hidden
+    assert total == len(hidden)
+    # Either way of asking for them brings them back.
+    assert clip["id"] in ids(include_clips=True)[0]
+    assert ids(source="clip")[0] == {clip["id"]}
 
 
 def test_create_clip_refuses_a_non_video_asset(library):

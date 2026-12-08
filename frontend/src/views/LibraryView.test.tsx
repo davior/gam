@@ -452,6 +452,8 @@ describe('LibraryView URL imports', () => {
     }
     vi.spyOn(assetsApi, 'get').mockResolvedValue(imported)
     vi.spyOn(clipsApi, 'list').mockResolvedValue([chapter])
+    // Clips are only in the grid when asked for; this is the grid that asked.
+    useLibraryStore.setState({ showClips: true })
     render(<LibraryView />)
     await card('First')
 
@@ -465,6 +467,29 @@ describe('LibraryView URL imports', () => {
     expect(await screen.findByText('A lecture')).toBeInTheDocument()
     expect(await screen.findByText('Opening — A lecture')).toBeInTheDocument()
     expect(await screen.findByText('5 assets')).toBeInTheDocument()
+  })
+
+  it('leaves an import’s chapter clips out of the grid while clips are hidden', async () => {
+    const imported = { ...makeAsset('new', 'A lecture'), source: 'url' }
+    const chapter = {
+      ...makeAsset('clip1', 'Opening — A lecture'),
+      source: 'clip',
+      parent_asset_id: 'new',
+    }
+    vi.spyOn(assetsApi, 'get').mockResolvedValue(imported)
+    vi.spyOn(clipsApi, 'list').mockResolvedValue([chapter])
+    render(<LibraryView />)
+    await card('First')
+
+    act(() => useActivityStore.setState({ jobs: [importJob()] }))
+    act(() =>
+      useActivityStore.setState({
+        jobs: [importJob({ status: 'done', result_asset_id: 'new' })],
+      })
+    )
+
+    expect(await screen.findByText('A lecture')).toBeInTheDocument()
+    expect(screen.queryByText('Opening — A lecture')).not.toBeInTheDocument()
   })
 
   it('leaves alone imports that had already finished before the library opened', async () => {

@@ -163,7 +163,7 @@ def test_filtering_by_publisher_also_returns_the_clips_that_inherit_it(library):
     library.patch(f"/api/assets/{parent['id']}", json={"publisher": "BBC"})
     clip = _clip_of(library, parent["id"])
 
-    body = library.get("/api/assets", params={"publisher": "BBC"}).json()
+    body = library.get("/api/assets", params={"publisher": "BBC", "include_clips": True}).json()
     assert {row["id"] for row in body["data"]} == {parent["id"], clip["id"]}
 
 

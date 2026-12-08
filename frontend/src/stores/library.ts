@@ -59,6 +59,8 @@ interface LibraryState {
   publisherFilter: string | null
   /** True for "still missing a source", which is how a backlog gets worked through. */
   unattributedOnly: boolean
+  /** Off by default: a clip is a window onto its original, so listing both doubles it. */
+  showClips: boolean
 
   uploading: boolean
   uploadProgress: number
@@ -76,6 +78,7 @@ interface LibraryState {
   setCreatorFilter: (creator: string | null) => void
   setPublisherFilter: (publisher: string | null) => void
   setUnattributedOnly: (only: boolean) => void
+  setShowClips: (show: boolean) => void
   clearFilters: () => void
   upload: (files: File[]) => Promise<void>
   update: (id: string, changes: AssetUpdate) => Promise<void>
@@ -123,6 +126,7 @@ const NO_FILTERS = {
   creatorFilter: null,
   publisherFilter: null,
   unattributedOnly: false,
+  showClips: false,
 } satisfies Partial<LibraryState>
 
 /**
@@ -150,7 +154,15 @@ function filterParams(state: LibraryState): ListAssetsParams {
     // attribution"), and sending it whenever the chip is off would hide every
     // unattributed asset from the default library view.
     unattributed: state.unattributedOnly ? true : undefined,
+    // Same rule as `unattributed`: only sent when on, as the server default is "hidden".
+    include_clips: state.showClips ? true : undefined,
   }
+}
+
+/** A clip the list would not return right now, so it must not be put there by hand
+ *  either — or it would vanish at the next reload. */
+function hidesClip(state: LibraryState, asset: Asset): boolean {
+  return asset.source === 'clip' && !state.showClips && state.sourceFilter !== 'clip'
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
@@ -262,6 +274,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     void get().load()
   },
 
+  setShowClips(showClips) {
+    set({ showClips })
+    void get().load()
+  },
+
   setUploadedRange(uploadedAfter, uploadedBefore) {
     set({ uploadedAfter, uploadedBefore })
     void get().load()
@@ -349,7 +366,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     // `addImported` follow: it is what the user just made, and seeing it where they are
     // looking is the confirmation.
     set((state) =>
-      state.assets.some((a) => a.id === asset.id)
+      state.assets.some((a) => a.id === asset.id) || hidesClip(state, asset)
         ? state
         : { assets: [asset, ...state.assets], total: state.total + 1 }
     )
@@ -404,7 +421,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const clips = children.filter((c) => c.source === 'clip')
       set((state) => {
         const present = new Set(state.assets.map((a) => a.id))
-        const fresh = [...clips, asset].filter((a) => !present.has(a.id))
+        const fresh = [...clips, asset].filter(
+          (a) => !present.has(a.id) && !hidesClip(state, a)
+        )
         return { assets: [...fresh, ...state.assets], total: state.total + fresh.length }
       })
     } catch {

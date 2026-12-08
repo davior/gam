@@ -26,6 +26,7 @@ from typing import Callable, ContextManager, Dict, Iterator, List, Optional
 from gecko_suite_client import ToolSpec
 from sqlmodel import Session, col, select
 
+from app import attribution
 from app.config import settings
 from app.enrichment.describe import describable
 from app.enrichment.source import document_text
@@ -45,6 +46,16 @@ ENRICHMENTS = ("summarize", "describe", "autotag")
 
 MAX_RESULTS = 20
 NAME_MAX, TEXT_MAX = 255, 20_000
+
+# The Source tab's fields, with the same ceilings `AssetUpdate` puts on a hand edit, so a
+# proposal the person applies can never be one their own form would have refused.
+# `retrieved_at` is left out on purpose: it is when GAM fetched something, not a claim a
+# model can make about the work.
+SOURCE_FIELDS: Dict[str, int] = {
+    "creator": 500, "source_title": 500, "publisher": 500, "published_date": 10,
+    "source_url": 2_000, "license": 500, "credit_line": 2_000,
+}
+_PARTIAL_DATE = re.compile(r"\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?")
 
 # Clips and cuts one turn may propose. A model asked for "every mention" of something can
 # run away with it; past this it is told to stop and let the person look at what it has.
@@ -187,14 +198,30 @@ SPECS: List[ToolSpec] = [
         }, "required": ["title", "markdown"]}),
     ToolSpec(
         "propose_changes",
-        "Propose edits to one asset's name, description, summary or tags. Nothing is changed "
-        "until the person applies the proposal. Call it once per asset; a second call for the "
-        "same asset replaces the fields it names. Give only the fields that should change.",
+        "Propose edits to one asset's name, description, summary, tags or Source tab (who made "
+        "it and where it came from). Nothing is changed until the person applies the proposal. "
+        "Call it once per asset; a second call for the same asset replaces the fields it "
+        "names. Give only the fields that should change. Only record a source the asset or "
+        "the person states, or that web_search found; never guess a creator, licence or date.",
         {"type": "object", "properties": {
             "asset_id": {"type": "string"},
             "name": {"type": "string"},
             "description": {"type": "string"},
             "summary": {"type": "string"},
+            "creator": {"type": "string",
+                        "description": "Source tab: author, photographer, speaker, director."},
+            "source_title": {"type": "string",
+                             "description": "Source tab: the programme, film, article or book."},
+            "publisher": {"type": "string",
+                          "description": "Source tab: outlet, channel, studio, imprint."},
+            "published_date": {"type": "string",
+                               "description": "Source tab: YYYY, YYYY-MM or YYYY-MM-DD."},
+            "source_url": {"type": "string", "description": "Source tab: where it came from."},
+            "license": {"type": "string",
+                        "description": "Source tab: licence or rights, e.g. CC BY 4.0."},
+            "credit_line": {"type": "string",
+                            "description": "Source tab: a fixed credit wording. Leave it out "
+                                           "unless asked: it is composed from the other fields."},
             "add_tags": {"type": "array", "items": {"type": "string"}},
             "remove_tags": {"type": "array", "items": {"type": "string"},
                             "description": "Tags the asset has now and should lose."},
@@ -452,17 +479,28 @@ class Working:
                 return _fail("No such asset. Use an id from search_assets.")
             self._step("read", f"Looking at {asset.name}")
             names = [t.name for t in tag_service.tags_for(session, asset.id)]
+            parent = session.get(Asset, asset.parent_asset_id) if asset.parent_asset_id else None
+            # Resolved, as the Source tab shows it: a clip with nothing of its own carries
+            # its parent's, and the model should read what the person reads.
+            src = attribution.resolve(asset, parent)
             fields = [
                 ("id", asset.id), ("name", asset.name), ("type", asset.asset_type),
                 ("description", asset.description), ("summary", asset.summary),
                 ("tags", ", ".join(names) or None),
                 ("duration", _clock(asset.duration_seconds) if asset.duration_seconds else None),
                 ("transcript", asset.transcript_status),
-                ("creator", asset.creator), ("publisher", asset.publisher),
-                ("source title", asset.source_title), ("published", asset.published_date),
-                ("source url", asset.source_url), ("license", asset.license),
+                ("creator", src.creator), ("publisher", src.publisher),
+                ("source title", src.source_title), ("published", src.published_date),
+                ("source url", src.source_url), ("license", src.license),
+                ("credit line", src.credit_line),
+                ("source inherited from the original",
+                 ", ".join(src.inherited) if src.inherited else None),
             ]
-            return "\n".join(f"{label}: {value}" for label, value in fields if value)
+            text = "\n".join(f"{label}: {value}" for label, value in fields if value)
+            if not any((src.creator, src.publisher, src.source_title, src.published_date,
+                        src.source_url, src.license, src.credit_line)):
+                text += "\nsource: nothing recorded yet"
+            return text
 
     def read_transcript(self, args: dict) -> object:
         with self._session() as session:
@@ -628,6 +666,21 @@ class Working:
                 if value is None:
                     notes.append(f"{field} left alone: it can't be blank.") if field == "name" else \
                         notes.append(f"{field} left alone: clearing it is not something to propose.")
+                elif len(value) > limit:
+                    return _fail(f"The {field} is too long ({len(value)} of {limit} characters).")
+                elif value == (getattr(asset, field) or "").strip():
+                    notes.append(f"{field} is already that.")
+                else:
+                    changed[field] = value
+
+            for field, limit in SOURCE_FIELDS.items():
+                if field not in args:
+                    continue
+                value = _clean(args[field])
+                if value is None:
+                    notes.append(f"{field} left alone: clearing it is not something to propose.")
+                elif field == "published_date" and not _PARTIAL_DATE.fullmatch(value):
+                    return _fail("published_date must be YYYY, YYYY-MM or YYYY-MM-DD.")
                 elif len(value) > limit:
                     return _fail(f"The {field} is too long ({len(value)} of {limit} characters).")
                 elif value == (getattr(asset, field) or "").strip():
@@ -1268,7 +1321,9 @@ class Working:
             "asset_id": asset.id, "asset_name": asset.name,
             # What it is now, so the card can show a change and not only the new value.
             "before": {"name": asset.name, "description": asset.description,
-                       "summary": asset.summary, "tags": tags},
+                       "summary": asset.summary, "tags": tags,
+                       # Own values, not resolved ones: Apply writes the asset's own.
+                       **{f: getattr(asset, f) for f in SOURCE_FIELDS}},
             "add_tags": [], "remove_tags": [], "enrich": [],
         }
 
@@ -1284,7 +1339,8 @@ class Working:
 
     @staticmethod
     def _describe(entry: dict) -> str:
-        parts = [f for f in ("name", "description", "summary") if f in entry]
+        parts = [f.replace("_", " ") for f in ("name", "description", "summary", *SOURCE_FIELDS)
+                 if f in entry]
         if entry["add_tags"]:
             parts.append("+tags " + ", ".join(entry["add_tags"]))
         if entry["remove_tags"]:
@@ -1293,8 +1349,8 @@ class Working:
 
     def proposal(self) -> Optional[dict]:
         items = [i for i in self.items.values()
-                 if any(i.get(f) for f in ("name", "description", "summary", "add_tags",
-                                           "remove_tags", "enrich"))]
+                 if any(i.get(f) for f in ("name", "description", "summary", *SOURCE_FIELDS,
+                                           "add_tags", "remove_tags", "enrich"))]
         if not (items or self.clips or self.playlists or self.notes or self.tag_ops):
             return None
         return {"items": items, "clips": list(self.clips), "playlists": list(self.playlists),

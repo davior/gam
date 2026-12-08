@@ -231,6 +231,42 @@ def test_apply_writes_through_the_services_and_only_once(library, session, fake_
     assert library.get(f"/api/assistant/turns/{done['id']}").json()["data"]["outcome"] == "applied"
 
 
+def test_the_assistant_reads_and_proposes_the_source_tab(library, session, fake_suite):
+    asset = an_asset(library, session)
+    library.patch(f"/api/assets/{asset.id}", json={"publisher": "BBC"})
+    fake_suite.script += [
+        reply("", ("get_asset", {"asset_id": asset.id}),
+              ("propose_changes", {"asset_id": asset.id, "creator": "Ada Giordano",
+                                   "published_date": "1994-03", "publisher": "BBC",
+                                   "license": "CC BY 4.0"})),
+        reply("", ("propose_changes", {"asset_id": asset.id, "published_date": "last spring"})),
+        reply("Recorded the source."),
+    ]
+    done = run(library, new_session(library))
+    assert done["status"] == "done", done
+
+    # The model saw what the Source tab holds.
+    seen = json.dumps(fake_suite.chats[1]["messages"])
+    assert "publisher: BBC" in seen
+    # A date the form would refuse is refused here, while the model can still fix it.
+    assert "published_date must be" in json.dumps(fake_suite.chats[2]["messages"])
+
+    # A value already there is not proposed again; the rest is, with what it was.
+    item = done["proposal"]["items"][0]
+    assert item["creator"] == "Ada Giordano" and item["published_date"] == "1994-03"
+    assert item["license"] == "CC BY 4.0" and "publisher" not in item
+    assert item["before"]["creator"] is None
+
+    session.refresh(asset)
+    assert asset.creator is None  # nothing changes until Apply
+
+    res = library.post(f"/api/assistant/turns/{done['id']}/apply")
+    assert res.json()["data"][0]["applied"] == ["source"]
+    session.refresh(asset)
+    assert (asset.creator, asset.published_date) == ("Ada Giordano", "1994-03")
+    assert asset.publisher == "BBC" and asset.license == "CC BY 4.0"
+
+
 def test_apply_can_take_some_assets_and_leave_the_rest(library, session, fake_suite):
     first, second = an_asset(library, session), an_asset(library, session)
     fake_suite.script += [

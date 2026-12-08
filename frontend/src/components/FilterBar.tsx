@@ -67,6 +67,8 @@ export default function FilterBar() {
   const creatorFilter = useLibraryStore((s) => s.creatorFilter)
   const publisherFilter = useLibraryStore((s) => s.publisherFilter)
   const unattributedOnly = useLibraryStore((s) => s.unattributedOnly)
+  const showClips = useLibraryStore((s) => s.showClips)
+  const setShowClips = useLibraryStore((s) => s.setShowClips)
   const setCreatorFilter = useLibraryStore((s) => s.setCreatorFilter)
   const setPublisherFilter = useLibraryStore((s) => s.setPublisherFilter)
   const setUnattributedOnly = useLibraryStore((s) => s.setUnattributedOnly)
@@ -138,7 +140,8 @@ export default function FilterBar() {
     (uploadedAfter || uploadedBefore ? 1 : 0) +
     (creatorFilter ? 1 : 0) +
     (publisherFilter ? 1 : 0) +
-    (unattributedOnly ? 1 : 0)
+    (unattributedOnly ? 1 : 0) +
+    (showClips ? 1 : 0)
   const anyActive = activeCount > 0 || Boolean(query.trim()) || Boolean(typeFilter)
 
   const durationLabel = () => {
@@ -262,6 +265,21 @@ export default function FilterBar() {
           </div>
 
           <div>
+            <span className="label">Clips</span>
+            <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                type="checkbox"
+                checked={showClips}
+                onChange={(e) => setShowClips(e.target.checked)}
+              />
+              Show clips
+            </label>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Clips are hidden by default; open an asset to see its own.
+            </p>
+          </div>
+
+          <div>
             <span className="label">Attribution</span>
             <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
               <input
@@ -371,6 +389,9 @@ export default function FilterBar() {
               label={`Publisher: ${publisherFilter}`}
               onClear={() => setPublisherFilter(null)}
             />
+          )}
+          {showClips && (
+            <ActiveChip label="Showing clips" onClear={() => setShowClips(false)} />
           )}
           {unattributedOnly && (
             <ActiveChip

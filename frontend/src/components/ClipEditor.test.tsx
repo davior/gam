@@ -149,6 +149,8 @@ describe('ClipEditor', () => {
       out_point: 9,
     })
     const create = vi.spyOn(clipsApi, 'create').mockResolvedValue(saved)
+    // Clips are only in the grid when asked for.
+    useLibraryStore.setState({ showClips: true })
 
     const { rerender } = render(
       <MemoryRouter>
@@ -167,6 +169,11 @@ describe('ClipEditor', () => {
     expect(create).toHaveBeenCalledWith('a1', { in_point: 5, out_point: 9 })
     await waitFor(() => expect(useLibraryStore.getState().assets[0]?.id).toBe('c3'))
     expect(useLibraryStore.getState().total).toBe(1)
+  })
+
+  it('keeps a saved clip out of the grid while clips are hidden', () => {
+    useLibraryStore.getState().prepend(makeAsset({ id: 'c4', source: 'clip' }))
+    expect(useLibraryStore.getState().assets).toEqual([])
   })
 })
 

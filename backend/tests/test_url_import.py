@@ -243,7 +243,7 @@ def test_the_finished_asset_is_readable_through_the_api(library, session, monkey
 @needs_ffmpeg
 def test_the_import_is_findable_by_its_channel(library, session, monkeypatch):
     _import(library, session, monkeypatch)
-    listing = library.get("/api/assets", params={"publisher": "lecture archive"}).json()
+    listing = library.get("/api/assets", params={"publisher": "lecture archive", "include_clips": True}).json()
     # The parent and both chapter clips, which inherit its publisher.
     assert listing["total"] == 3
 
