@@ -53,6 +53,7 @@ from app import notes_client
 from app.services import assets as asset_service
 from app.services import playlists as playlist_service
 from app.services import tags as tag_service
+from app.assistant.tools import SOURCE_FIELDS
 from app.storage import capacity
 
 logger = logging.getLogger(__name__)
@@ -357,6 +358,12 @@ def _apply_item(session: Session, user_id: str, item: dict) -> dict:
     if item.get("name"):
         asset_service.apply_metadata(session, asset, {"name": item["name"]})
         result["applied"].append("name")
+    # A person pressing Apply is who writes the Source tab, so these go through the
+    # hand-edit writer: the AI only proposed them.
+    source = {f: item[f] for f in SOURCE_FIELDS if item.get(f)}
+    if source:
+        asset_service.apply_metadata(session, asset, source)
+        result["applied"].append("source")
     ai_fields = {f: item[f] for f in ("description", "summary") if item.get(f)}
     if ai_fields:
         asset_service.apply_ai_metadata(session, asset, ai_fields)

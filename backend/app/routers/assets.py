@@ -12,7 +12,7 @@ from sqlmodel import Session, col, func, select
 from app import music
 from app.auth import CurrentUser
 from app.database import get_session
-from app.ingest.filetypes import ASSET_TYPES, SOURCE_GVC, SOURCE_UPLOAD
+from app.ingest.filetypes import ASSET_TYPES, SOURCE_CLIP, SOURCE_GVC, SOURCE_UPLOAD
 from app.jobs import enrichment as enrichment_jobs
 from app.jobs.registry import KINDS
 from app.models.asset import Asset
@@ -195,6 +195,7 @@ def list_assets(
     published_after: Optional[str] = Query(default=None, max_length=10),
     published_before: Optional[str] = Query(default=None, max_length=10),
     unattributed: Optional[bool] = Query(default=None),
+    include_clips: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
@@ -229,6 +230,11 @@ def list_assets(
         filters.append(Asset.asset_type == asset_type)
     if source:
         filters.append(Asset.source == source)
+    elif not include_clips:
+        # Clips are windows onto other assets, so listing them beside their parents
+        # doubles every long recording. Hidden unless asked for; an explicit `source`
+        # filter (including `clip`) is already a statement about which to show.
+        filters.append(Asset.source != SOURCE_CLIP)
     if min_duration is not None:
         filters.append(col(Asset.duration_seconds) >= min_duration)
     if max_duration is not None:

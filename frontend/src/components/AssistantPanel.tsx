@@ -929,6 +929,16 @@ function TagOpRow({
   )
 }
 
+const SOURCE_LABELS = [
+  ['creator', 'creator'],
+  ['source_title', 'title'],
+  ['publisher', 'publisher'],
+  ['published_date', 'published'],
+  ['source_url', 'URL'],
+  ['license', 'licence'],
+  ['credit_line', 'credit line'],
+] as const
+
 function Changes({ item }: { item: ProposalItem }) {
   const rows: { label: string; from?: string | null; to: string }[] = []
   if (item.name) rows.push({ label: 'Name', from: item.before.name, to: item.name })
@@ -940,6 +950,10 @@ function Changes({ item }: { item: ProposalItem }) {
     })
   if (item.summary)
     rows.push({ label: 'Summary', from: item.before.summary, to: item.summary })
+  for (const [field, label] of SOURCE_LABELS) {
+    const to = item[field]
+    if (to) rows.push({ label: `Source: ${label}`, from: item.before[field], to })
+  }
   return (
     <div className="space-y-1 text-xs">
       {rows.map((row) => (

@@ -55,10 +55,26 @@ export interface ProposalItem {
     description: string | null
     summary: string | null
     tags: string[]
+    /** The Source tab's own values (not inherited ones); absent on an older turn. */
+    creator?: string | null
+    source_title?: string | null
+    publisher?: string | null
+    published_date?: string | null
+    source_url?: string | null
+    license?: string | null
+    credit_line?: string | null
   }
   name?: string
   description?: string
   summary?: string
+  /** Source tab fields. */
+  creator?: string
+  source_title?: string
+  publisher?: string
+  published_date?: string
+  source_url?: string
+  license?: string
+  credit_line?: string
   add_tags: string[]
   remove_tags: string[]
   enrich: string[]
