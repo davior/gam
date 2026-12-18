@@ -514,3 +514,23 @@ def test_a_persona_the_suite_refuses_ends_the_turn_with_its_sentence(library, fa
     worker._run(turn["id"])
     done = library.get(f"/api/assistant/turns/{turn['id']}").json()["data"]
     assert done["status"] == "error" and "persona not found" in done["error"]
+
+
+def test_read_transcript_pages_through_a_long_document(monkeypatch):
+    from app.assistant import tools
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "assistant_transcript_chars", 100)
+    text = "\n\n".join(f"Paragraph {i} " + "word " * 8 for i in range(12)).strip()
+    seen, offset = "", None
+    for _ in range(20):
+        part = tools._document_part(text, offset, 0.0)
+        if "[more follows: call again with offset=" not in part:
+            seen += part
+            break
+        body, marker = part.rsplit("\n[more follows: call again with offset=", 1)
+        seen += body + "\n\n"
+        offset = int(marker.split(";")[0])
+    assert [p.split()[1] for p in seen.split("\n\n") if p.strip()] == [str(i) for i in range(12)]
+    assert "no times" in tools._document_part(text, None, 5.0)
+    assert "end of document" in tools._document_part(text, len(text) + 5, 0.0)
