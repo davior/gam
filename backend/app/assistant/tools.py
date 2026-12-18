@@ -114,12 +114,16 @@ SPECS: List[ToolSpec] = [
         "The words spoken in a video or audio asset (or the text of a document), one line per "
         "segment as [start-end] text. Long ones come in parts: pass start_seconds to carry on. "
         "To look at just one stretch (to find where a passage begins and ends before clipping "
-        "it), pass start_seconds and end_seconds.",
+        "it), pass start_seconds and end_seconds. A document has no times: it comes in parts "
+        "too, and the end of each part says which offset to pass to carry on.",
         {"type": "object", "properties": {
             "asset_id": {"type": "string"},
             "start_seconds": {"type": "number", "description": "Where to start. Default 0."},
             "end_seconds": {"type": "number",
                             "description": "Stop after the segment that reaches this point."},
+            "offset": {"type": "number",
+                       "description": "Documents only: the character to carry on from, as "
+                                      "the previous part said. Default 0."},
         }, "required": ["asset_id"]}),
     ToolSpec(
         "list_clips",
@@ -382,6 +386,36 @@ def _seconds(value: object) -> Optional[float]:
     return None
 
 
+def _document_part(text: str, offset: object, start_seconds: float) -> str:
+    """One window of a document's text, with the offset to ask for the next.
+
+    A document has no clock, so `start_seconds` cannot page through it; before this took
+    an offset, a document longer than the cap was cut off with no way to read on, and the
+    assistant reported the rest of the file as missing from the library.
+    """
+    cap = settings.assistant_transcript_chars
+    begin = _seconds(offset)
+    begin = int(begin) if begin is not None and begin > 0 else 0
+    if begin == 0 and start_seconds > 0:
+        return ("This is a document, so it has no times. Pass offset (a character count) "
+                "to carry on from where the last part ended.")
+    if begin >= len(text):
+        return f"[end of document: it is {len(text)} characters long]"
+    end = min(begin + cap, len(text))
+    if end < len(text):
+        # Break at a paragraph, else a space, so a part does not stop mid-word; the next
+        # call starts exactly where this one stopped, so nothing is skipped or repeated.
+        cut = text.rfind("\n\n", begin, end)
+        if cut <= begin:
+            cut = text.rfind(" ", begin, end)
+        if cut > begin:
+            end = cut
+    part = text[begin:end].strip()
+    if end >= len(text):
+        return part + ("\n[end of document]" if begin else "")
+    return part + f"\n[more follows: call again with offset={end}; the document is {len(text)} characters long]"
+
+
 class Working:
     """One turn's tools and the proposal they build."""
 
@@ -521,12 +555,11 @@ class Working:
                 query = query.where(TranscriptSegment.start_time <= end)
             segments = session.exec(query.order_by(col(TranscriptSegment.idx))).all()
             if not segments:
-                text = document_text(session, asset) if start == 0 else ""
+                text = document_text(session, asset)
                 if not text:
                     return ("This asset has no transcript"
                             + (f" (status: {asset.transcript_status})." if asset.transcript_status else "."))
-                cap = settings.assistant_transcript_chars
-                return text[:cap] + ("\n[cut off]" if len(text) > cap else "")
+                return _document_part(text, args.get("offset"), start)
             cap, used, lines = settings.assistant_transcript_chars, 0, []
             for segment in segments:
                 text = (segment.text or "").strip()
