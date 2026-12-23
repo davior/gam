@@ -96,6 +96,7 @@ class ApplyBody(BaseModel):
     clip_ids: Optional[List[str]] = None
     playlist_refs: Optional[List[str]] = None
     note_refs: Optional[List[str]] = None
+    import_refs: Optional[List[str]] = None
     tag_op_refs: Optional[List[str]] = None
 
 
@@ -116,6 +117,8 @@ class ItemResult(BaseModel):
     # Set on the result of a note: which proposed one, and where it is in Gecko Notes.
     note_ref: Optional[str] = None
     note_url: Optional[str] = None
+    # Set on the result of a paper's download: which proposed one.
+    import_ref: Optional[str] = None
     # Set on the result of a change to the tag vocabulary: which proposed one.
     op_ref: Optional[str] = None
 
@@ -356,6 +359,7 @@ def apply_turn(turn_id: str, user: CurrentUser, request: Request, body: ApplyBod
     session.commit()
     results = apply_service.apply(session, user.id, proposal, body.asset_ids, body.clip_ids,
                                   body.playlist_refs, body.note_refs, body.tag_op_refs,
+                                  body.import_refs,
                                   token=_caller_token(request), origin=_origin(request))
     return DataResponse(data=[ItemResult(**r) for r in results])
 

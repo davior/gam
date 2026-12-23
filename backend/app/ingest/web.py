@@ -1,7 +1,8 @@
-"""Fetching a web page, or one audio file or picture named on it, on the user's behalf.
+"""Fetching a web page, or one audio file, picture or PDF, on the user's behalf.
 
-For importing tracks from a page (`ingest/page_tracks.py`) and pictures found by an
-image search (`services/image_import.py`). The same rules as
+For importing tracks from a page (`ingest/page_tracks.py`), pictures found by an image
+search (`services/image_import.py`) and papers the assistant found
+(`enrichment/import_document.py`). The same rules as
 `generation/download.py`, which is fal-specific (its errors, its retry policy, image and
 video only), restated here for a page and a track rather than shared through a flag:
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 from urllib.parse import urljoin, urlsplit
@@ -44,10 +46,12 @@ MAX_TRACK_BYTES = 200 * 1024 * 1024
 MAX_TRACK_SECONDS = 15 * 60
 # A large photograph. A picture for a video frame needs no more than a few megapixels.
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
+# A scanned book runs to tens of megabytes; a paper is usually one or two.
+MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 
 # Says what is asking, so a site that wants to can tell this apart from a browser and
 # from a crawler. It is one person's library fetching the tracks they picked.
-USER_AGENT = "GeckoAssetManager/1.0 (+personal media library; one request per chosen track)"
+USER_AGENT = "GeckoAssetManager/1.0 (+personal media library; one request per chosen file)"
 
 monotonic = time.monotonic
 
@@ -90,6 +94,10 @@ WEB_IMAGE_EXTENSIONS = frozenset(_IMAGE_TYPES.values()) | {".jpeg", ".tif"}
 
 class WebFetchError(Exception):
     """A page or a track could not be fetched. The message is worded for the user."""
+
+
+class NotAPdf(WebFetchError):
+    """The address answered with something else, usually the page about the paper."""
 
 
 def require_safe(url: str) -> None:
@@ -198,6 +206,54 @@ def download_image(url: str, workdir: Path, stem: str, *, max_bytes: int = MAX_I
                      refused="That link is not a picture GAM can store", max_bytes=max_bytes)
 
 
+def download_pdf(
+    url: str,
+    workdir: Path,
+    stem: str,
+    *,
+    max_bytes: int = MAX_DOCUMENT_BYTES,
+    on_progress: Optional[Progress] = None,
+) -> Path:
+    """Fetch one PDF into `workdir/<stem>.pdf` and return the path.
+
+    Checked by its first bytes as well as its headers: repositories send PDFs as
+    `application/octet-stream`, and a login wall can call itself `application/pdf`.
+    """
+    path = _download(url, workdir, stem, what="PDF", extension=_pdf_extension,
+                     refused="That link is not a PDF", max_bytes=max_bytes,
+                     on_progress=on_progress, refusal=NotAPdf)
+    with open(path, "rb") as handle:
+        # The specification lets the header sit anywhere in the first kilobyte.
+        if b"%PDF-" not in handle.read(1024):
+            path.unlink(missing_ok=True)
+            raise NotAPdf("That link is not a PDF")
+    return path
+
+
+class _CitationMeta(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: dict[str, list[str]] = {}
+
+    def handle_starttag(self, tag, attrs) -> None:
+        if tag != "meta":
+            return
+        values = dict(attrs)
+        name = (values.get("name") or "").lower()
+        content = (values.get("content") or "").strip()
+        if name.startswith("citation_") and content:
+            self.found.setdefault(name, []).append(content)
+
+
+def citation_meta(page: str) -> dict[str, list[str]]:
+    """The `citation_*` tags Google Scholar asks publishers and repositories to put on a
+    paper's page (arXiv, PubMed Central, journals, university archives). They name the PDF
+    and say who wrote it, without reading anything out of the page's layout."""
+    parser = _CitationMeta()
+    parser.feed(page)
+    return parser.found
+
+
 def _download(
     url: str,
     workdir: Path,
@@ -208,6 +264,7 @@ def _download(
     refused: str,
     max_bytes: int,
     on_progress: Optional[Progress] = None,
+    refusal: type[WebFetchError] = WebFetchError,
 ) -> Path:
     report = on_progress or (lambda _received, _total: None)
     try:
@@ -216,11 +273,13 @@ def _download(
                 raise _status_error(what, response)
             encoding = response.headers.get("content-encoding", "").strip().lower()
             if encoding not in ("", "identity"):
+                if _media_type(response.headers.get("content-type")) == "text/html":
+                    raise refusal(refused)
                 raise WebFetchError(f"The site sent the {what} compressed, which is refused")
 
             suffix = extension(final, response.headers.get("content-type"))
             if suffix is None:
-                raise WebFetchError(refused)
+                raise refusal(refused)
 
             total = _content_length(response)
             if total is not None and total > max_bytes:
@@ -233,6 +292,22 @@ def _download(
         raise WebFetchError(f"The {what} did not download in time") from exc
     except httpx.RequestError as exc:
         raise WebFetchError(f"Could not download the {what} ({type(exc).__name__})") from exc
+
+
+def _media_type(content_type: Optional[str]) -> str:
+    return (content_type or "").split(";", 1)[0].strip().lower()
+
+
+def _pdf_extension(url: str, content_type: Optional[str]) -> Optional[str]:
+    media_type = _media_type(content_type)
+    if media_type in ("application/pdf", "application/x-pdf"):
+        return ".pdf"
+    if media_type == "text/html":
+        return None
+    named = extension_of(urlsplit(url).path) == ".pdf"
+    generic = media_type in ("", "application/octet-stream", "binary/octet-stream",
+                             "application/download", "application/force-download")
+    return ".pdf" if named or generic else None
 
 
 def _audio_extension(url: str, content_type: Optional[str]) -> Optional[str]:

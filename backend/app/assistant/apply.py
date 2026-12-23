@@ -21,6 +21,9 @@ Notes (`proposal["notes"]`) are written into Gecko Notes with the person's own t
 which only this request has (a turn runs in the background as GAM, with none). Their
 `/a/<id>` links become absolute here, where GAM's address is known.
 
+Papers (`proposal["imports"]`) are queued as one download job each, so they appear in the
+activity feed and one that fails costs only itself (`enrichment/import_document.py`).
+
 Playlists (`proposal["playlists"]`) go through services/playlists, the same as a person
 building one. Each item is checked again; one whose asset has gone or whose range no
 longer fits is left out and reported, and the rest of the playlist is still made.
@@ -41,11 +44,12 @@ from typing import Iterable, Optional
 from sqlmodel import Session, col, select
 
 from app.enrichment.describe import describable
+from app.enrichment.import_document import DocumentImport
 from app.enrichment.summarize import summarisable
 from app.jobs import enrichment as enrichment_jobs
 from app.jobs.runner import ACTIVE_STATUSES
 from app.models.asset import Asset
-from app.models.job import KIND_AUTOTAG, KIND_DESCRIBE, KIND_EXTRACT_SUBVIDEO, KIND_SUMMARIZE, EnrichmentJob
+from app.models.job import KIND_AUTOTAG, KIND_DESCRIBE, KIND_EXTRACT_SUBVIDEO, KIND_IMPORT_DOCUMENT, KIND_SUMMARIZE, EnrichmentJob
 from app.models.tag import Tag, TagCategory
 from app.providers import build_provider
 from app.providers.base import ProviderError
@@ -66,9 +70,10 @@ def apply(session: Session, user_id: str, proposal: dict,
           only_clips: Optional[Iterable[str]] = None,
           only_playlists: Optional[Iterable[str]] = None,
           only_notes: Optional[Iterable[str]] = None,
-          only_tag_ops: Optional[Iterable[str]] = None, *,
+          only_tag_ops: Optional[Iterable[str]] = None,
+          only_imports: Optional[Iterable[str]] = None, *,
           token: Optional[str] = None, origin: str = "") -> list[dict]:
-    """Apply the proposal's items, clips, playlists and notes, one result per entry.
+    """Apply the proposal's items, clips, playlists, notes and imports, one result per entry.
 
     `token` is the caller's own, forwarded to Gecko Notes for a note; `origin` is GAM's
     address as the caller reached it, for the links in one.
@@ -78,7 +83,8 @@ def apply(session: Session, user_id: str, proposal: dict,
     or playlists, and must not get them as a side effect).
     """
     everything = (only is None and only_clips is None and only_playlists is None
-                  and only_notes is None and only_tag_ops is None)
+                  and only_notes is None and only_tag_ops is None and only_imports is None)
+    wanted_imports = set(only_imports) if only_imports is not None else set()
     wanted_ops = set(only_tag_ops) if only_tag_ops is not None else set()
     wanted_notes = set(only_notes) if only_notes is not None else set()
     wanted = set(only) if only is not None else set()
@@ -97,6 +103,9 @@ def apply(session: Session, user_id: str, proposal: dict,
     for entry in proposal.get("notes", []):
         if everything or entry["note_ref"] in wanted_notes:
             results.append(_apply_note(entry, token, origin))
+    for entry in proposal.get("imports", []):
+        if everything or entry["import_ref"] in wanted_imports:
+            results.append(_apply_import(session, user_id, entry))
     ops = [op for op in proposal.get("tag_ops", []) if everything or op["op_ref"] in wanted_ops]
     if ops:
         results.extend(_apply_tag_ops(session, user_id, ops))
@@ -279,6 +288,20 @@ def _apply_tag_op(session: Session, user_id: str, op: dict, made: dict[str, str]
 
     result["skipped"].append(f"{kind}: not something the library can do.")
     return []
+
+
+def _apply_import(session: Session, user_id: str, entry: dict) -> dict:
+    result = {"asset_id": None, "asset_name": entry["title"], "applied": [], "skipped": [],
+              "import_ref": entry["import_ref"]}
+    if not capacity.has_room():
+        result["skipped"].append(capacity.DISK_FULL_MESSAGE)
+        return result
+    request = DocumentImport(**{k: entry[k] for k in DocumentImport.__dataclass_fields__
+                                if k in entry})
+    enrichment_jobs.submit_library(session, user_id, KIND_IMPORT_DOCUMENT,
+                                   payload=request.encode(), asset_name=entry["title"])
+    result["applied"].append("download queued")
+    return result
 
 
 def _apply_note(entry: dict, token: Optional[str], origin: str) -> dict:

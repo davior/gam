@@ -1,7 +1,7 @@
 """The assistant's tools: those that look, and those that propose.
 
 None of them writes to the library. `propose_changes`, `propose_enrichment`, `propose_clip`,
-`propose_cut`, `propose_playlist`, `propose_note` and the three `propose_tag_*` add to a
+`propose_cut`, `propose_playlist`, `propose_note`, `propose_import` and the three `propose_tag_*` add to a
 `Working` proposal that the turn ends with, and that is all they do. The person applies
 it (routers/assistant.py) or throws it away, so a model that misreads a request costs a
 discarded card and not a rewritten library.
@@ -23,18 +23,21 @@ import uuid
 from contextlib import contextmanager
 from typing import Callable, ContextManager, Dict, Iterator, List, Optional
 
+from fastapi import HTTPException
 from gecko_suite_client import ToolSpec
 from sqlmodel import Session, col, select
 
 from app import attribution
 from app.config import settings
 from app.enrichment.describe import describable
+from app.enrichment.import_document import already_imported
 from app.enrichment.source import document_text
 from app.enrichment.summarize import summarisable
 from app.ingest.filetypes import TYPE_AUDIO, TYPE_VIDEO
 from app.models.asset import Asset
 from app.models.tag import Tag, TagCategory
 from app.models.transcript import TranscriptSegment
+from app.safe_url import require_safe_external_url
 from app.services import assets as asset_service
 from app.services import playlists as playlist_service
 from app.services import search as search_service
@@ -70,6 +73,10 @@ NOTE_MAX = 50_000
 # How a note links an asset: `[Name](/a/<id>)`. Made absolute at Apply, where GAM's own
 # address is known (assistant/apply.py).
 ASSET_LINK = re.compile(r"\]\(\s*/a/([A-Za-z0-9-]+)\s*\)")
+
+# Papers one turn may propose downloading. Each is a file on disk once applied, and a list
+# longer than this is one nobody checks link by link.
+MAX_IMPORTS = 15
 
 # Playlist items one turn may propose, across every playlist it proposes. Higher than
 # MAX_CLIPS because a playlist is the request for many moments, and each costs nothing
@@ -200,6 +207,25 @@ SPECS: List[ToolSpec] = [
             "folder": {"type": "string",
                        "description": "Only when the person names a folder for it."},
         }, "required": ["title", "markdown"]}),
+    ToolSpec(
+        "propose_import",
+        "Propose downloading papers or other PDF documents from the web into the library. "
+        "Find them with web_search first; every url must be one web_search returned or the "
+        "person gave, exactly as written, never one you composed from memory. A link to the "
+        "PDF itself or to the paper's own page (an arXiv abstract page, a journal article "
+        "page) both work. Nothing is downloaded until the person applies the proposal.",
+        {"type": "object", "properties": {
+            "papers": {"type": "array", "items": {"type": "object", "properties": {
+                "url": {"type": "string", "description": "https link to the PDF or its page."},
+                "title": {"type": "string"},
+                "authors": {"type": "string", "description": "Only as the source states them."},
+                "published_date": {"type": "string", "description": "YYYY, YYYY-MM or YYYY-MM-DD."},
+                "publisher": {"type": "string", "description": "Journal, archive or institution."},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "reason": {"type": "string",
+                           "description": "One sentence on why this is the one, shown to the person."},
+            }, "required": ["url", "title"]}},
+        }, "required": ["papers"]}),
     ToolSpec(
         "propose_changes",
         "Propose edits to one asset's name, description, summary, tags or Source tab (who made "
@@ -434,6 +460,8 @@ class Working:
         self.playlists: List[dict] = []
         # Notes for Gecko Notes, each with its own `note_ref`.
         self.notes: List[dict] = []
+        # Papers to download from the web, each with its own `import_ref`.
+        self.imports: List[dict] = []
         # Changes to the tag vocabulary: categories made, moved and filed into, tags renamed,
         # merged and deleted. In proposal order; apply runs them in dependency order.
         self.tag_ops: List[dict] = []
@@ -462,6 +490,7 @@ class Working:
             "propose_cut": self.propose_cut,
             "propose_playlist": self.propose_playlist,
             "propose_note": self.propose_note,
+            "propose_import": self.propose_import,
             "propose_tag_groups": self.propose_tag_groups,
             "propose_tag_rename": self.propose_tag_rename,
             "propose_tag_delete": self.propose_tag_delete,
@@ -1344,6 +1373,56 @@ class Working:
                 return True
         return False
 
+    # ─── papers from the web ─────────────────────────────────────────────────
+
+    def propose_import(self, args: dict) -> object:
+        done: List[str] = []
+        problems: List[str] = []
+        papers = args.get("papers")
+        for raw in papers if isinstance(papers, list) else []:
+            if not isinstance(raw, dict):
+                continue
+            url, title = _clean(raw.get("url")), _clean(raw.get("title"))
+            if not url or not title:
+                problems.append("A paper needs a url and a title.")
+                continue
+            if len(url) > SOURCE_FIELDS["source_url"]:
+                problems.append(f"{title}: the url is too long.")
+                continue
+            try:
+                require_safe_external_url(url)
+            except HTTPException as exc:
+                problems.append(f"{title}: {exc.detail['message']}.")
+                continue
+            if any(held["url"] == url for held in self.imports):
+                continue
+            with self._session() as session:
+                held_asset = already_imported(session, self.user_id, [url])
+                if held_asset is not None:
+                    problems.append(f"{title}: already in the library as {held_asset.id}.")
+                    continue
+            if len(self.imports) >= MAX_IMPORTS:
+                problems.append(f"That is {MAX_IMPORTS} papers already, the most one request "
+                                "may propose. Say what is left.")
+                break
+            published = _clean(raw.get("published_date"))
+            self.imports.append({
+                "import_ref": str(uuid.uuid4()),
+                "url": url,
+                "title": title[:NAME_MAX],
+                "creator": (_clean(raw.get("authors")) or "")[:SOURCE_FIELDS["creator"]] or None,
+                "publisher": (_clean(raw.get("publisher")) or "")[:SOURCE_FIELDS["publisher"]] or None,
+                "published_date": published if published and _PARTIAL_DATE.fullmatch(published) else None,
+                "tags": [t[:TAG_NAME_MAX] for t in self._tag_names(raw.get("tags"))],
+                "reason": (_clean(raw.get("reason")) or "")[:REASON_MAX] or None,
+            })
+            done.append(title)
+        if not done:
+            return _fail("Nothing was recorded. " + (" ".join(problems) or "Give some papers."))
+        self._step("propose", f"Proposing {len(done)} paper(s) to download")
+        return ("Recorded for download: " + "; ".join(done) + "."
+                + (" Not recorded: " + " ".join(problems) if problems else ""))
+
     # ─── the result ──────────────────────────────────────────────────────────
 
     def _entry(self, asset: Asset, tags: List[str]) -> dict:
@@ -1384,10 +1463,12 @@ class Working:
         items = [i for i in self.items.values()
                  if any(i.get(f) for f in ("name", "description", "summary", *SOURCE_FIELDS,
                                            "add_tags", "remove_tags", "enrich"))]
-        if not (items or self.clips or self.playlists or self.notes or self.tag_ops):
+        if not (items or self.clips or self.playlists or self.notes or self.imports
+                or self.tag_ops):
             return None
         return {"items": items, "clips": list(self.clips), "playlists": list(self.playlists),
-                "notes": list(self.notes), "tag_ops": list(self.tag_ops)}
+                "notes": list(self.notes), "imports": list(self.imports),
+                "tag_ops": list(self.tag_ops)}
 
     def proposal_json(self) -> Optional[str]:
         proposal = self.proposal()

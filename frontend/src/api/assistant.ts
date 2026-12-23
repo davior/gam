@@ -132,6 +132,21 @@ export interface ProposalNote {
   asset_ids: string[]
 }
 
+/**
+ * A paper (PDF) the assistant found on the web. Downloaded into the library by a
+ * background job, only after Apply. `url` is the PDF or the page that names it.
+ */
+export interface ProposalImport {
+  import_ref: string
+  url: string
+  title: string
+  creator: string | null
+  publisher: string | null
+  published_date: string | null
+  tags: string[]
+  reason: string | null
+}
+
 /** The assistant's preview of who a tag change touches, taken when it was proposed. */
 interface TagOpPreview {
   op_ref: string
@@ -196,6 +211,8 @@ export interface Proposal {
   playlists?: ProposalPlaylist[]
   /** Absent on a turn from before notes could be proposed. */
   notes?: ProposalNote[]
+  /** Absent on a turn from before papers could be downloaded. */
+  imports?: ProposalImport[]
   /** Absent on a turn from before the tag vocabulary could be changed. */
   tag_ops?: ProposalTagOp[]
 }
@@ -244,6 +261,8 @@ export interface ApplyResult {
   /** Set on the result of a note: which proposed one, and its page in Gecko Notes. */
   note_ref?: string | null
   note_url?: string | null
+  /** Set on the result of a paper's download: which proposed one. */
+  import_ref?: string | null
   /** Set on the result of a tag change: which proposed one. */
   op_ref?: string | null
 }
@@ -257,6 +276,7 @@ export interface ApplySelection {
   clipIds?: string[]
   playlistRefs?: string[]
   noteRefs?: string[]
+  importRefs?: string[]
   tagOpRefs?: string[]
 }
 
@@ -336,6 +356,7 @@ export const assistantApi = {
         clip_ids: selection?.clipIds ?? null,
         playlist_refs: selection?.playlistRefs ?? null,
         note_refs: selection?.noteRefs ?? null,
+        import_refs: selection?.importRefs ?? null,
         tag_op_refs: selection?.tagOpRefs ?? null,
       })
       .then((r) => r.data.data)
