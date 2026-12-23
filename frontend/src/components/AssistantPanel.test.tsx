@@ -155,6 +155,7 @@ describe('AssistantPanel', () => {
       clipIds: [],
       playlistRefs: [],
       noteRefs: [],
+      importRefs: [],
       tagOpRefs: [],
     })
   })
@@ -213,6 +214,7 @@ describe('AssistantPanel', () => {
       clipIds: ['k1'],
       playlistRefs: [],
       noteRefs: [],
+      importRefs: [],
       tagOpRefs: [],
     })
   })
@@ -288,6 +290,7 @@ describe('AssistantPanel', () => {
       clipIds: [],
       playlistRefs: ['p1'],
       noteRefs: [],
+      importRefs: [],
       tagOpRefs: [],
     })
   })
@@ -457,6 +460,7 @@ describe('AssistantPanel', () => {
       clipIds: [],
       playlistRefs: [],
       noteRefs: [],
+      importRefs: [],
       tagOpRefs: ['o2'],
     })
     const after = await screen.findByLabelText(/proposed changes/i)

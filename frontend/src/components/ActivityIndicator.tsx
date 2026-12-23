@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   make_version: 'Making a version',
   remux: 'Repairing a recording',
   import_track: 'Importing a track',
+  import_document: 'Downloading a paper',
   generate: 'Generating',
   harvest_attribution: 'Reading file metadata',
   analyze_music: 'Analysing music',

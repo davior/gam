@@ -87,6 +87,9 @@ KIND_ANALYZE_MUSIC_LIBRARY = "analyze_music_library"
 # import is: the asset does not exist until it has run. The track rides in `payload`.
 KIND_IMPORT_TRACK = "import_track"
 
+# One paper the assistant found and the person approved (`enrichment/import_document.py`).
+KIND_IMPORT_DOCUMENT = "import_document"
+
 # Kinds that run on the generation queue rather than the enrichment one. A generation
 # is minutes of waiting on fal, and on the shared queue at concurrency 1 a video would
 # hold every transcription behind it — see `jobs/enrichment.py::generation_queue`.
@@ -119,6 +122,7 @@ LIBRARY_KINDS = frozenset(
         KIND_ANALYZE_MUSIC_LIBRARY,
         KIND_IMPORT_URL,
         KIND_IMPORT_TRACK,
+        KIND_IMPORT_DOCUMENT,
         KIND_GENERATE,
     }
 )

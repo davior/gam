@@ -36,7 +36,7 @@ Gecko Suite, through the two functions every job already calls, `build_provider`
   (`search_assets`, `get_asset`, `read_transcript`, `list_clips`, `list_tags`,
   `find_similar_tags`, `list_playlists`) or record a proposal (`propose_changes`,
   `propose_enrichment`, `propose_clip`, `propose_cut`, `propose_playlist`, `propose_note`,
-  `propose_tag_groups`, `propose_tag_rename`, `propose_tag_delete`);
+  `propose_import`, `propose_tag_groups`, `propose_tag_rename`, `propose_tag_delete`);
   `assistant/apply.py` is the only place a proposal reaches the library, and only when a
   person presses Apply. A new tool that writes would break that, so make it a proposal
   kind instead. Every tool re-checks that the asset is the caller's: the model chooses
@@ -58,6 +58,9 @@ Gecko Suite, through the two functions every job already calls, `build_provider`
   exists is recorded as a merge. Apply runs them in dependency order (`TAG_OP_ORDER`) through
   `services/tags`, resolves categories proposed in the same turn by ref, skips a stale op
   with a sentence, and re-indexes the touched assets once at the end.
+  A proposal's `imports` (each with its own `import_ref`) are papers found on the web: Apply
+  queues one `import_document` job each, which fetches only a PDF (or follows a page's
+  `citation_pdf_url` to one) through `ingest/web.py`'s address and size checks.
   `web_search` is one of the looking tools: the suite runs the search (its own backend, else
   DuckDuckGo) and credits it to the conversation, and what comes back is for the model to
   read and cite, never a write. A **persona** is the suite's, chosen per turn and kept on the

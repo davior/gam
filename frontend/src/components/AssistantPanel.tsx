@@ -8,6 +8,7 @@ import {
   type AssistantTurn,
   type Proposal,
   type ProposalClip,
+  type ProposalImport,
   type ProposalNote,
   type ProposalPlaylist,
   type ProposalItem,
@@ -201,8 +202,8 @@ export default function AssistantPanel() {
         )}
         {status?.ready && turns.length === 0 && (
           <p className="text-gray-500 dark:text-gray-400">
-            Ask about what is in the library, or have it tidy names, descriptions and
-            tags. It proposes; you decide what to apply.
+            Ask about what is in the library, have it tidy names, descriptions and tags,
+            or find papers on the web to add. It proposes; you decide what to apply.
           </p>
         )}
         {turns.map((turn) => (
@@ -399,22 +400,30 @@ function ProposalCard({
   const clips = proposal.clips ?? []
   const playlists = proposal.playlists ?? []
   const notes = proposal.notes ?? []
+  const imports = proposal.imports ?? []
   const tagOps = proposal.tag_ops ?? []
   // Ticked off by id: an asset's id for its edits, a clip's own id for a clip or a cut,
-  // a playlist's ref for a playlist, a note's for a note, an op's for a tag change.
+  // a playlist's ref for a playlist, a note's for a note, a paper's for a paper, an op's for a tag change.
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const chosen = items.filter((item) => !skipped.has(item.asset_id))
   const chosenClips = clips.filter((clip) => !skipped.has(clip.clip_id))
   const chosenPlaylists = playlists.filter((p) => !skipped.has(p.playlist_ref))
   const chosenNotes = notes.filter((n) => !skipped.has(n.note_ref))
+  const chosenImports = imports.filter((i) => !skipped.has(i.import_ref))
   const chosenTagOps = tagOps.filter((op) => !skipped.has(op.op_ref))
   const total =
-    items.length + clips.length + playlists.length + notes.length + tagOps.length
+    items.length +
+    clips.length +
+    playlists.length +
+    notes.length +
+    imports.length +
+    tagOps.length
   const picked =
     chosen.length +
     chosenClips.length +
     chosenPlaylists.length +
     chosenNotes.length +
+    chosenImports.length +
     chosenTagOps.length
   const pending = turn.outcome === 'pending'
 
@@ -508,6 +517,20 @@ function ProposalCard({
             }
           />
         ))}
+        {imports.map((paper) => (
+          <ImportRow
+            key={paper.import_ref}
+            paper={paper}
+            pending={pending}
+            included={!skipped.has(paper.import_ref)}
+            onToggle={() => toggle(paper.import_ref)}
+            result={
+              !pending && turn.outcome === 'applied'
+                ? applied?.find((r) => r.import_ref === paper.import_ref)
+                : undefined
+            }
+          />
+        ))}
         {tagOps.map((op) => (
           <TagOpRow
             key={op.op_ref}
@@ -539,6 +562,7 @@ function ProposalCard({
                       clipIds: chosenClips.map((c) => c.clip_id),
                       playlistRefs: chosenPlaylists.map((p) => p.playlist_ref),
                       noteRefs: chosenNotes.map((n) => n.note_ref),
+                      importRefs: chosenImports.map((i) => i.import_ref),
                       tagOpRefs: chosenTagOps.map((op) => op.op_ref),
                     }
               )
@@ -556,6 +580,70 @@ function ProposalCard({
         </div>
       )}
     </div>
+  )
+}
+
+/** A paper to download. The whole address is shown: it is what the person is approving. */
+function ImportRow({
+  paper,
+  pending,
+  included,
+  onToggle,
+  result,
+}: {
+  paper: ProposalImport
+  pending: boolean
+  included: boolean
+  onToggle: () => void
+  result?: ApplyResult
+}) {
+  const details = [paper.creator, paper.publisher, paper.published_date]
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <li className="space-y-1">
+      <div className="flex items-start gap-2">
+        {pending && (
+          <input
+            type="checkbox"
+            className="mt-1"
+            aria-label={`Include ${paper.title}`}
+            checked={included}
+            onChange={onToggle}
+          />
+        )}
+        <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-green-800 dark:bg-green-900/40 dark:text-green-200">
+          Download
+        </span>
+        <span className="font-medium text-gray-900 dark:text-gray-100">
+          {paper.title}
+        </span>
+      </div>
+      {details && <p className="text-xs text-gray-600 dark:text-gray-400">{details}</p>}
+      <a
+        href={paper.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="block break-all text-xs text-blue-700 hover:underline dark:text-blue-300"
+      >
+        {paper.url}
+      </a>
+      {paper.tags.length > 0 && (
+        <p className="text-xs text-gray-600 dark:text-gray-400">
+          Tags: {paper.tags.join(', ')}
+        </p>
+      )}
+      {paper.reason && (
+        <p className="text-xs italic text-gray-600 dark:text-gray-400">{paper.reason}</p>
+      )}
+      {result && (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          {result.applied.includes('download queued') &&
+            'Download queued. See Background activity. '}
+          {result.skipped.join(' ')}
+        </p>
+      )}
+    </li>
   )
 }
 
